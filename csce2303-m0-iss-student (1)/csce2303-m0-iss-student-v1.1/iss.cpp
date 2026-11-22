@@ -41,6 +41,10 @@ struct MemWrite {
     uint32_t address, value;
     int size;
 };
+bool compare_writes(const MemWrite& a, const MemWrite& b)
+{
+    return a.address < b.address;
+}
 vector<TextRange> text_ranges;
 vector<MemWrite> writes;
 
@@ -332,9 +336,8 @@ void write_trace(uint32_t pc, uint16_t hw, uint16_t hw2, bool wide, const uint32
         if (i < 13) fprintf(trace_file, " r%d=%08x", i, unsigned(r[i]));
         else fprintf(trace_file, " %s=%08x", i == 13 ? "sp" : "lr", unsigned(r[i]));
     }
-    stable_sort(writes.begin(), writes.end(), [](const MemWrite& a, const MemWrite& b) {
-        return a.address < b.address;
-    });
+    stable_sort(writes.begin(), writes.end(), compare_writes);
+
     for (const auto& w : writes)
         fprintf(trace_file, " [%08x]=%0*x", unsigned(w.address), w.size * 2, unsigned(w.value));
     fprintf(trace_file, " NZCV=%d%d%d%d\n", N, Z, C, V);
@@ -600,7 +603,7 @@ bool execute_b(uint16_t hw, uint16_t hw2, bool wide,
 
     return false;
 }
-// Shared instruction dispatch: Member A and B extend the starter cases.
+
 enum class MemMode {
     None, Literal, Register, Immediate, Stack, Multiple, Push, Pop
 };
