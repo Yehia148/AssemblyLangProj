@@ -1,1 +1,187 @@
+@ main(void) is not used: entry is _start.
+@ Test b2_shifts_logic
+@ I wrote this test to check shifts, logic operations, and the extend and
+@ reverse instructions. For shifts I focused on the amounts the manual
+@ has special rules for: 0, 32, above 32, and amounts where only the
+@ bottom byte counts. For logic, extend and reverse I preset the flags
+@ first so I can see that they leave the right flags unchanged.
+@
+@ Each line of output is "0xRESULT NZCV". The expected output for each
+@ line is in the comment next to the "bl show" that prints it.
+@ Expected exit status: 0
+        .syntax unified
+        .cpu    cortex-m0
+        .thumb
 
+        .section .vectors, "a"
+        .word   0x20040000      @ initial sp
+        .word   _start          @ reset vector
+
+        .text
+        .thumb_func
+        .global _start
+_start:
+@ Shifts by a register. I shift 0x80000001 (top and bottom bits set) so
+@ that the bit shifted out into C is easy to follow. Before each shift
+@ I call c0 to make C = 0, so I can tell whether the shift changed C.
+        ldr     r3, =0x80000001
+
+@ amount 0: the value and C must stay the same
+        mov     r0, r3
+        movs    r2, #0
+        bl      c0
+        lsls    r0, r2
+        bl      show            @ 0x80000001 1000
+
+@ amount 1: a normal shift, bit 31 goes into C
+        mov     r0, r3
+        movs    r2, #1
+        bl      c0
+        lsls    r0, r2
+        bl      show            @ 0x00000002 0010
+
+@ LSL by 32: result 0, C = bit 0
+        mov     r0, r3
+        movs    r2, #32
+        bl      c0
+        lsls    r0, r2
+        bl      show            @ 0x00000000 0110
+
+@ LSL by 33: result 0, C = 0
+        mov     r0, r3
+        movs    r2, #33
+        bl      c0
+        lsls    r0, r2
+        bl      show            @ 0x00000000 0100
+
+@ amount 256: only the bottom byte counts, which is 0, so nothing changes
+        mov     r0, r3
+        ldr     r2, =256
+        bl      c0
+        lsls    r0, r2
+        bl      show            @ 0x80000001 1000
+
+@ LSR by 32: result 0, C = bit 31
+        mov     r0, r3
+        movs    r2, #32
+        bl      c0
+        lsrs    r0, r2
+        bl      show            @ 0x00000000 0110
+
+@ LSR by 255: result 0, C = 0
+        mov     r0, r3
+        movs    r2, #255
+        bl      c0
+        lsrs    r0, r2
+        bl      show            @ 0x00000000 0100
+
+@ ASR by 40: every bit becomes a copy of the sign bit
+        mov     r0, r3
+        movs    r2, #40
+        bl      c0
+        asrs    r0, r2
+        bl      show            @ 0xFFFFFFFF 1010
+
+@ ROR by 32: the value comes back the same, but C = bit 31
+        mov     r0, r3
+        movs    r2, #32
+        bl      c0
+        rors    r0, r2
+        bl      show            @ 0x80000001 1010
+
+@ ROR by 33: the same as rotating by 1
+        mov     r0, r3
+        movs    r2, #33
+        bl      c0
+        rors    r0, r2
+        bl      show            @ 0xC0000000 1010
+
+@ Shifts by an immediate. LSR #32 and ASR #32 are stored with the
+@ number 0, so the simulator has to read 0 as 32 for these two.
+        ldr     r1, =0x80000000
+        lsrs    r0, r1, #32
+        bl      show            @ 0x00000000 0110
+        asrs    r0, r1, #32
+        bl      show            @ 0xFFFFFFFF 1010
+
+@ movs between low registers is really LSLS #0, so C must not change
+        bl      c0
+        movs    r0, r1
+        bl      show            @ 0x80000000 1000
+
+@ Logic operations set N and Z only. I call cv first to make C = 1 and
+@ V = 1; both must still be 1 afterwards.
+        ldr     r0, =0xf0f0f0f0
+        ldr     r2, =0x0ff00ff0
+        bl      cv
+        ands    r0, r2
+        bl      show            @ 0x00F000F0 0011
+        bl      cv
+        bics    r0, r0          @ r0 AND NOT r0 is always 0
+        bl      show            @ 0x00000000 0111
+        bl      cv
+        mvns    r0, r0
+        bl      show            @ 0xFFFFFFFF 1011
+
+@ Extend and reverse must not change any flag. I set the flags once
+@ with cv and check that every line still shows 0011.
+        ldr     r2, =0x12345680
+        bl      cv
+        sxtb    r0, r2          @ byte 0x80 has bit 7 set: fill with 1s
+        bl      show            @ 0xFFFFFF80 0011
+        sxth    r0, r2          @ halfword 0x5680 has bit 15 clear
+        bl      show            @ 0x00005680 0011
+        uxtb    r0, r2          @ keep the low byte, fill with 0s
+        bl      show            @ 0x00000080 0011
+        ldr     r2, =0xffff8001
+        sxth    r0, r2          @ halfword 0x8001 has bit 15 set
+        bl      show            @ 0xFFFF8001 0011
+        uxth    r0, r2          @ keep the low halfword, fill with 0s
+        bl      show            @ 0x00008001 0011
+        ldr     r2, =0x12345678
+        rev     r0, r2          @ reverse the byte order
+        bl      show            @ 0x78563412 0011
+
+        movs    r0, #0
+        svc     #0x00           @ exit with status 0
+        .ltorg
+
+@ c0 sets the flags to NZCV = 1000 (C = 0)
+c0:     movs    r5, #0
+        cmp     r5, #1
+        bx      lr
+
+@ cv sets the flags to NZCV = 0011 (C = 1 and V = 1)
+cv:     ldr     r5, =0x80000000
+        cmp     r5, #1
+        bx      lr
+        .ltorg
+
+@ show prints r0 in hex followed by the flags as four digits (N Z C V).
+@ I only use push, ldr, svc and pop in here because none of them change
+@ the flags, so the flags it prints are the ones from the instruction
+@ that ran just before the call.
+show:   push    {r0, lr}
+        svc     #0x13           @ PUTHEX r0
+        ldr     r0, =0x20       @ space
+        svc     #0x10
+        ldr     r0, =0x31       @ '1'
+        bmi     1f
+        ldr     r0, =0x30       @ '0'
+1:      svc     #0x10           @ N
+        ldr     r0, =0x31
+        beq     2f
+        ldr     r0, =0x30
+2:      svc     #0x10           @ Z
+        ldr     r0, =0x31
+        bcs     3f
+        ldr     r0, =0x30
+3:      svc     #0x10           @ C
+        ldr     r0, =0x31
+        bvs     4f
+        ldr     r0, =0x30
+4:      svc     #0x10           @ V
+        ldr     r0, =0x0a       @ newline
+        svc     #0x10
+        pop     {r0, pc}
+        .ltorg
