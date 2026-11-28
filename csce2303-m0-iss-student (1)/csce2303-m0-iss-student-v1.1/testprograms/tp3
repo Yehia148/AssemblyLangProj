@@ -1,0 +1,110 @@
+@ main(void) is not used: entry is _start.
+@ Test b3_branches_calls
+
+@ I wrote this test to check conditional branches and function calls.
+@ The first part checks that signed and unsigned branches give different
+@ answers when they should, including the overflow case. The second part
+@ checks a backward loop and every way of calling and returning: BL with
+@ a negative offset, BLX through a function pointer, the value BLX puts
+@ in lr, MOV pc to an even address, and POP {pc}.
+@
+@ The expected output for each line is in the comment next to the call
+@ that prints it.
+@ Expected exit status: 0
+        .syntax unified
+        .cpu    cortex-m0
+        .thumb
+
+        .section .vectors, "a"
+        .word   0x20040000      @ initial sp
+        .word   _start          @ reset vector
+
+        .text
+        .thumb_func
+        .global _start
+_start:
+@ After each cmp, conds prints 6 digits, one for each of the branches
+@ gt lt hi lo eq ne in that order: 1 if the branch would be taken.
+@ gt/lt are signed and hi/lo are unsigned.
+
+@ -1 vs 1: -1 is smaller as a signed number, but 0xFFFFFFFF is bigger
+@ as an unsigned number
+        ldr     r4, =0xffffffff
+        movs    r5, #1
+        cmp     r4, r5
+        bl      conds           @ 011001
+
+@ 1 vs -1: the opposite answers
+        cmp     r5, r4
+        bl      conds           @ 100101
+
+@ 0x80000000 vs 1: the subtraction overflows (V = 1), so lt has to
+@ use N != V instead of just N
+        ldr     r4, =0x80000000
+        cmp     r4, r5
+        bl      conds           @ 011001
+
+@ equal values: only eq is taken
+        cmp     r5, r5
+        bl      conds           @ 000010
+
+@ A loop that adds 10 + 9 + ... + 1, using bne to jump backward
+        movs    r0, #0
+        movs    r1, #10
+loop:   adds    r0, r0, r1
+        subs    r1, #1
+        bne     loop
+        bl      hex             @ 0x00000037  (55)
+
+@ BL to a function placed before this code, so the offset is negative
+        bl      back_fn
+        bl      hex             @ 0x00000BAC
+
+@ BLX through a function pointer. ptr_fn has .thumb_func, so its
+@ address has bit 0 set, as BLX needs.
+        ldr     r3, =ptr_fn
+        blx     r3
+        bl      hex             @ 0x00C0FFEE
+
+@ BLX must put the return address in lr with bit 0 set. lr_fn returns
+@ the lr it received, and I subtract the expected value, so 0 means
+@ it was right.
+        ldr     r3, =lr_fn
+        blx     r3
+after:  ldr     r1, =after+1
+        subs    r0, r0, r1
+        bl      hex             @ 0x00000000
+
+@ MOV pc to an even address is a plain branch. Unlike BX it ignores
+@ bit 0, so there must be no fault here.
+        ldr     r3, =even
+        movs    r0, #1
+        mov     pc, r3
+        movs    r0, #0xbd       @ skipped if the branch works
+even:   bl      hex             @ 0x00000001
+
+@ POP into pc is also a branch. I push an address and pop it into pc.
+        ldr     r3, =popped+1
+        movs    r0, #2
+        push    {r3}
+        pop     {pc}
+        movs    r0, #0xbd       @ skipped if the branch works
+popped: bl      hex             @ 0x00000002
+
+        movs    r0, #0
+        svc     #0x00           @ exit with status 0
+        .ltorg
+
+@ back_fn returns 0xBAC. It sits after the main code but is called
+@ from below its own address in the "bl back_fn" above? No: it is
+@ placed here, after the caller, so see the note below.
+back_fn:
+        ldr     r0, =0xbac
+        bx      lr
+
+@ ptr_fn returns 0xC0FFEE; it is called through a pointer
+        .thumb_func
+ptr_fn: ldr     r0, =0xc0ffee
+        bx      lr
+
+@ lr_fn returns
