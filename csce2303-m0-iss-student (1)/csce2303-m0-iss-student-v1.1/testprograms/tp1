@@ -1,1 +1,131 @@
+@ main(void) is not used: entry is _start.
+@ Test b1_arith_flags
+@ I wrote this test to check addition, subtraction and multiplication,
+@ and especially the flags they set. I picked the corner cases where
+@ simulators usually go wrong: the carry out of 0xFFFFFFFF + 1, signed
+@ overflow, C meaning "no borrow" on subtraction, 64-bit add and subtract
+@ using the carry, and MULS leaving C and V unchanged.
+@
+@ Each line of output is "0xRESULT NZCV". The expected output for each
+@ line is in the comment next to the "bl show" that prints it.
+@ Expected exit status: 5
+        .syntax unified
+        .cpu    cortex-m0
+        .thumb
 
+        .section .vectors, "a"
+        .word   0x20040000      @ initial sp
+        .word   _start          @ reset vector
+
+        .text
+        .thumb_func
+        .global _start
+_start:
+        movs    r1, #1          @ r1 = 1, used in most of the checks
+
+@ adding 1 to the largest unsigned value wraps to 0 with a carry
+        ldr     r0, =0xffffffff
+        adds    r0, r0, r1
+        bl      show            @ 0x00000000 0110
+
+@ adding 1 to the largest positive value overflows into a negative
+        ldr     r0, =0x7fffffff
+        adds    r0, r0, r1
+        bl      show            @ 0x80000000 1001
+
+@ 3 - 5 needs a borrow, so C must be 0
+        movs    r0, #3
+        movs    r2, #5
+        subs    r0, r0, r2
+        bl      show            @ 0xFFFFFFFE 1000
+
+@ 5 - 3 needs no borrow, so C must be 1
+        movs    r0, #5
+        movs    r2, #3
+        subs    r0, r0, r2
+        bl      show            @ 0x00000002 0010
+
+@ subtracting 1 from the most negative value overflows into a positive
+        ldr     r0, =0x80000000
+        subs    r0, r0, r1
+        bl      show            @ 0x7FFFFFFF 0011
+
+@ negating the most negative value gives the same value and overflows
+        ldr     r0, =0x80000000
+        negs    r0, r0
+        bl      show            @ 0x80000000 1001
+
+@ CMN sets the flags of r0 + r1 but must not change r0
+        ldr     r0, =0x7fffffff
+        cmn     r0, r1
+        bl      show            @ 0x7FFFFFFF 1001
+
+@ 64-bit add: 0x00000001_FFFFFFFF + 1. The low word is in r0 and the
+@ high word in r4. The carry from the low add must reach the high word.
+        ldr     r0, =0xffffffff
+        movs    r4, #1
+        movs    r3, #0
+        adds    r0, r0, r1
+        adcs    r4, r3
+        mov     r0, r4
+        bl      show            @ 0x00000002 0000
+
+@ 64-bit subtract: 0x00000001_00000000 - 1. The borrow from the low
+@ subtract must reach the high word.
+        movs    r0, #0
+        movs    r4, #1
+        subs    r0, r0, r1
+        sbcs    r4, r3
+        mov     r0, r4
+        bl      show            @ 0x00000000 0110
+
+@ SBCS with C = 0 must subtract one extra. I use cmp to clear C, then
+@ movs (which only changes N and Z) to set up the operand.
+        movs    r0, #0
+        cmp     r0, #1
+        movs    r2, #0
+        sbcs    r0, r2
+        bl      show            @ 0xFFFFFFFF 1000
+
+@ MULS keeps only the low 32 bits and must not change C or V.
+@ I set C = 1 and V = 1 first with a subtraction that overflows.
+        ldr     r0, =0x10000
+        ldr     r2, =0x10000
+        ldr     r5, =0x80000000
+        subs    r5, r5, r1
+        muls    r0, r2, r0
+        bl      show            @ 0x00000000 0111
+
+@ I exit with 0x105 to check that the status is masked to 0x105 & 0xFF = 5
+        ldr     r0, =0x105
+        svc     #0x00
+        .ltorg
+
+@ show prints r0 in hex followed by the flags as four digits (N Z C V).
+@ I only use push, ldr, svc and pop in here because none of them change
+@ the flags, so the flags it prints are the ones from the instruction
+@ that ran just before the call.
+show:   push    {r0, lr}
+        svc     #0x13           @ PUTHEX r0
+        ldr     r0, =0x20       @ space
+        svc     #0x10
+        ldr     r0, =0x31       @ '1'
+        bmi     1f
+        ldr     r0, =0x30       @ '0'
+1:      svc     #0x10           @ N
+        ldr     r0, =0x31
+        beq     2f
+        ldr     r0, =0x30
+2:      svc     #0x10           @ Z
+        ldr     r0, =0x31
+        bcs     3f
+        ldr     r0, =0x30
+3:      svc     #0x10           @ C
+        ldr     r0, =0x31
+        bvs     4f
+        ldr     r0, =0x30
+4:      svc     #0x10           @ V
+        ldr     r0, =0x0a       @ newline
+        svc     #0x10
+        pop     {r0, pc}
+        .ltorg
