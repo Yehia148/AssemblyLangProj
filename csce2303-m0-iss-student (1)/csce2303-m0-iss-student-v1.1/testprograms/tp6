@@ -1,0 +1,108 @@
+@ main(void) is not used: entry is _start.
+@ Test a1_load_store
+
+
+@ I wrote this test to check single loads and stores of every size:
+@ word, halfword and byte. It checks that memory is little-endian, that
+@ LDRSB and LDRSH copy the sign bit into the upper bits while LDRB and
+@ LDRH fill them with 0s, that STRB and STRH change only their own bytes,
+@ and it uses every addressing mode: register + immediate, register +
+@ register, sp + immediate, and a read from ROM.
+@
+@ Each line of output is one value. The expected output for each line
+@ is in the comment next to the "bl hex" that prints it.
+@ Expected exit status: 0
+        .syntax unified
+        .cpu    cortex-m0
+        .thumb
+
+        .section .vectors, "a"
+        .word   0x20040000      @ initial sp
+        .word   _start          @ reset vector
+
+        .text
+        .thumb_func
+        .global _start
+_start:
+@ I store one word at the start of RAM. In memory its bytes are stored
+@ lowest first: bb aa 99 88.
+        ldr     r1, =0x20000000
+        ldr     r0, =0x8899aabb
+        str     r0, [r1]
+
+@ byte loads: the lowest address holds the lowest byte
+        ldrb    r0, [r1]
+        bl      hex             @ 0x000000BB
+        ldrb    r0, [r1, #3]
+        bl      hex             @ 0x00000088
+
+@ halfword load from the upper half of the word
+        ldrh    r0, [r1, #2]
+        bl      hex             @ 0x00008899
+
+@ signed loads (these only have the register + register form).
+@ 0xbb has bit 7 set and 0x8899 has bit 15 set, so the upper bits
+@ must be filled with 1s.
+        movs    r2, #0
+        ldrsb   r0, [r1, r2]
+        bl      hex             @ 0xFFFFFFBB
+        movs    r2, #2
+        ldrsh   r0, [r1, r2]
+        bl      hex             @ 0xFFFF8899
+
+@ STRB must change only one byte. I write 0x11 into byte 1 and read
+@ the whole word back.
+        movs    r0, #0x11
+        strb    r0, [r1, #1]
+        ldr     r0, [r1]
+        bl      hex             @ 0x889911BB
+
+@ 0x11 has bit 7 clear, so LDRSB must fill the upper bits with 0s
+        movs    r2, #1
+        ldrsb   r0, [r1, r2]
+        bl      hex             @ 0x00000011
+
+@ STRH must change only the halfword it writes
+        ldr     r0, =0x1234
+        strh    r0, [r1, #2]
+        ldr     r0, [r1]
+        bl      hex             @ 0x123411BB
+
+@ register + register store, read back with register + immediate
+        movs    r2, #8
+        ldr     r0, =0xcafef00d
+        str     r0, [r1, r2]
+        ldr     r0, [r1, #8]
+        bl      hex             @ 0xCAFEF00D
+
+@ 124 is the largest offset a word load or store can use
+        ldr     r0, =0x600d
+        str     r0, [r1, #124]
+        ldr     r0, [r1, #124]
+        bl      hex             @ 0x0000600D
+
+@ sp + immediate: I make room on the stack, store and load there, then
+@ clear r0 in between so the value must really come from memory
+        sub     sp, #8
+        ldr     r0, =0x5a5a5a5a
+        str     r0, [sp, #4]
+        movs    r0, #0
+        ldr     r0, [sp, #4]
+        add     sp, #8
+        bl      hex             @ 0x5A5A5A5A
+
+@ ROM can be read. The word at address 0 is the initial sp.
+        movs    r1, #0
+        ldr     r0, [r1]
+        bl      hex             @ 0x20040000
+
+        movs    r0, #0
+        svc     #0x00           @ exit with status 0
+        .ltorg
+
+@ hex prints r0 in hex followed by a newline
+hex:    push    {r0, lr}
+        svc     #0x13           @ PUTHEX r0
+        movs    r0, #10
+        svc     #0x10           @ newline
+        pop     {r0, pc}
