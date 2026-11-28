@@ -580,7 +580,38 @@ bool execute_b(uint16_t hw, uint16_t hw2, bool wide,
 
         return true;
     }
+    if ((hw & 0xff00) == 0xb200) {
+        unsigned operation = (hw >> 6) & 3;
+        unsigned source = (hw >> 3) & 7;
+        unsigned destination = hw & 7;
+        uint32_t value = r[source];
 
+        if (operation == 0)                     // SXTH: copy bit 15 upward
+            value = (value & 0x8000u) ? (value | 0xffff0000u) : (value & 0xffffu);
+        else if (operation == 1)                // SXTB: copy bit 7 upward
+            value = (value & 0x80u) ? (value | 0xffffff00u) : (value & 0xffu);
+        else if (operation == 2)                // UXTH: keep the low 16 bits
+            value &= 0xffffu;
+        else                                    // UXTB: keep the low 8 bits
+            value &= 0xffu;
+
+        r[destination] = value;
+
+        return true;
+    }
+
+    if ((hw & 0xffc0) == 0xba00) {
+        unsigned source = (hw >> 3) & 7;
+        unsigned destination = hw & 7;
+        uint32_t value = r[source];
+
+        r[destination] = (value >> 24) |
+                         ((value >> 8) & 0x0000ff00u) |
+                         ((value << 8) & 0x00ff0000u) |
+                         (value << 24);
+
+        return true;
+    }
     if ((hw & 0xf000) == 0xd000) {
         unsigned condition = (hw >> 8) & 15;
 
