@@ -1,0 +1,104 @@
+@ main(void) is not used: entry is _start.
+@ Test a2_multiple
+
+@ I wrote this test to check the instructions that move several
+@ registers at once. It checks that STM always writes the base back,
+@ that LDM writes back only when the base register is not in the list,
+@ that the lowest register goes to the lowest address, that PUSH and POP
+@ move sp by the right amount, and that POP {pc} returns from a function
+@ and restores the saved register.
+@
+@ Each line of output is one value. The expected output for each line
+@ is in the comment next to the "bl hex" that prints it.
+@ Expected exit status: 0
+        .syntax unified
+        .cpu    cortex-m0
+        .thumb
+
+        .section .vectors, "a"
+        .word   0x20040000      @ initial sp
+        .word   _start          @ reset vector
+
+        .text
+        .thumb_func
+        .global _start
+_start:
+@ STM stores 3 words and always writes back, so r0 must move up by 12
+        ldr     r0, =0x20000100
+        movs    r1, #1
+        movs    r2, #2
+        movs    r3, #3
+        stm     r0!, {r1, r2, r3}
+        bl      hex             @ 0x2000010C
+
+@ the highest register (r3) must be at the highest address
+        ldr     r5, =0x20000100
+        ldr     r0, [r5, #8]
+        bl      hex             @ 0x00000003
+
+@ LDM with the base not in the list writes back: r5 moves up by 8.
+@ I clear r1 and r2 first so the values must come from memory.
+        movs    r1, #0
+        movs    r2, #0
+        ldm     r5!, {r1, r2}
+        mov     r0, r5
+        bl      hex             @ 0x20000108
+        mov     r0, r2
+        bl      hex             @ 0x00000002
+
+@ LDM with the base in the list does not write back. r1 must end up
+@ with the value loaded from memory, not the updated address.
+        ldr     r1, =0x20000100
+        ldm     r1, {r0, r1}
+        bl      hex             @ 0x00000001
+        mov     r0, r1
+        bl      hex             @ 0x00000002
+
+@ PUSH puts the lowest register at the lowest address. I save sp in r6
+@ first so I can check how far it moves.
+        mov     r6, sp
+        movs    r1, #0x11
+        movs    r2, #0x22
+        push    {r1, r2}
+        ldr     r0, [sp]
+        bl      hex             @ 0x00000011
+        ldr     r0, [sp, #4]
+        bl      hex             @ 0x00000022
+
+@ two registers pushed, so sp must have moved down by 8 bytes
+        mov     r0, sp
+        subs    r0, r6, r0
+        bl      hex             @ 0x00000008
+
+@ POP loads the same two words back, and sp returns to where it started
+        pop     {r3, r4}
+        mov     r0, r4
+        bl      hex             @ 0x00000022
+        mov     r0, sp
+        subs    r0, r6, r0
+        bl      hex             @ 0x00000000
+
+@ func saves r4 and lr with PUSH and returns with POP {r4, pc}. It
+@ must return 9 in r0 and give r4 back its old value.
+        movs    r4, #0x44
+        bl      func
+        bl      hex             @ 0x00000009
+        mov     r0, r4
+        bl      hex             @ 0x00000044
+
+        movs    r0, #0
+        svc     #0x00           @ exit with status 0
+        .ltorg
+
+@ func changes r4, puts it in r0, then restores r4 and returns in one POP
+func:   push    {r4, lr}
+        movs    r4, #9
+        mov     r0, r4
+        pop     {r4, pc}
+
+@ hex prints r0 in hex followed by a newline
+hex:    push    {r0, lr}
+        svc     #0x13           @ PUTHEX r0
+        movs    r0, #10
+        svc     #0x10           @ newline
+        pop     {r0, pc}
