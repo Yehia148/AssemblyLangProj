@@ -1,0 +1,43 @@
+@ main(void) is not used: entry is _start.
+@ Test b4_fault_invstate
+
+@ I wrote this test to check the INVSTATE fault. MOV pc and BX both jump
+@ to an address in a register, but they treat bit 0 differently: MOV pc
+@ ignores it, while BX needs it to be 1 (a Thumb address). So I jump to
+@ the same even address twice. The MOV pc must work, and the BX must
+@ stop the program with a fault.
+@
+@ Expected stdout: 0x00000001
+@ Expected stderr: FAULT INVSTATE at pc=<address of the bx at "bad">
+@ Expected exit status: 255
+        .syntax unified
+        .cpu    cortex-m0
+        .thumb
+
+        .section .vectors, "a"
+        .word   0x20040000      @ initial sp
+        .word   _start          @ reset vector
+
+        .text
+        .thumb_func
+        .global _start
+_start:
+@ target has no .thumb_func, so its address is even (bit 0 = 0)
+        ldr     r3, =target
+        movs    r0, #1
+
+@ MOV pc ignores bit 0, so this is a normal branch with no fault
+        mov     pc, r3
+        movs    r0, #0          @ skipped if the branch works
+
+@ print r0 to show the MOV pc branch worked
+target: svc     #0x13           @ prints 0x00000001
+        movs    r0, #10
+        svc     #0x10           @ newline
+
+@ BX to the same even address: bit 0 is 0, so this must fault with
+@ INVSTATE, and the fault reports the address of this instruction
+bad:    bx      r3
+        movs    r0, #0          @ never reached
+        svc     #0x00
+        .ltorg
