@@ -182,24 +182,24 @@ uint32_t subtract(uint32_t a, uint32_t b)
 bool condition_passed(unsigned condition)
 {
     switch (condition) {
-        case 0:  return Z == 1;
-        case 1:  return Z == 0;
-        case 2:  return C == 1;
-        case 3:  return C == 0;
-        case 4:  return N == 1;
-        case 5:  return N == 0;
-        case 6:  return V == 1;
-        case 7:  return V == 0;
-        case 8:  return C == 1 && Z == 0;
-        case 9:  return C == 0 || Z == 1;
-        case 10: return N == V;
-        case 11: return N != V;
-        case 12: return Z == 0 && N == V;
-        case 13: return Z == 1 || N != V;
+        case 0:  return Z == 1;               // eq
+        case 1:  return Z == 0;               // ne
+        case 2:  return C == 1;               // cs / hs
+        case 3:  return C == 0;               // cc / lo
+        case 4:  return N == 1;               // mi
+        case 5:  return N == 0;               // pl
+        case 6:  return V == 1;               // vs
+        case 7:  return V == 0;               // vc
+        case 8:  return C == 1 && Z == 0;     // hi
+        case 9:  return C == 0 || Z == 1;     // ls
+        case 10: return N == V;               // ge
+        case 11: return N != V;               // lt
+        case 12: return Z == 0 && N == V;     // gt
+        case 13: return Z == 1 || N != V;     // le
         default:
             fault("UNDEFINED");
             return false;
-    } 
+    }
 }
 uint32_t shift_value(uint32_t value, unsigned type, unsigned amount)
 {
