@@ -3,3 +3,5 @@ he was unable to contribute due to his injuries. Yehia developed two of the .s f
 A:The decoder and disassembler (CP1), then loads, stores, LDM, STM, PUSH and POP.
 B:Arithmetic, logic, shifts, flags and branches, including BL, BX and BLX.
 C:The loader, memory map, reset, faults, SVC services, trace and command line.
+
+For CP3, Ismail worked on the remainder of the instruction set while Yehia finished the remaining core SVC services.  
