@@ -201,49 +201,63 @@ bool condition_passed(unsigned condition)
             return false;
     }
 }
+// Shifts a value and sets the flags.
+// type: 0 = LSL, 1 = LSR, 2 = ASR, 3 = ROR
+// amount: how many places to shift
 uint32_t shift_value(uint32_t value, unsigned type, unsigned amount)
 {
     uint32_t result = value;
 
+    // Shift by 0: nothing changes and C stays the same
     if (amount == 0) {
         set_nz(result);
         return result;
     }
 
-    if (type == 0) { 
+    // LSL: shift left, fill with 0s
+    if (type == 0) {
         if (amount < 32) {
+            // C = last bit pushed out on the left
             C = (value >> (32 - amount)) & 1;
             result = value << amount;
         } else {
+            // 32 or more: everything is shifted out
             C = 0;
             if (amount == 32)
-                C = value & 1;
+                C = value & 1;      // at exactly 32, bit 0 is the last one out
             result = 0;
         }
     }
 
-    else if (type == 1) { 
+    // LSR: shift right, fill with 0s
+    else if (type == 1) {
         if (amount < 32) {
+            // C = last bit pushed out on the right
             C = (value >> (amount - 1)) & 1;
             result = value >> amount;
         } else {
+            // 32 or more: everything is shifted out
             C = 0;
             if (amount == 32)
-                C = value >> 31;
+                C = value >> 31;    // at exactly 32, bit 31 is the last one out
             result = 0;
         }
     }
 
-    else if (type == 2) { 
+    // ASR: shift right, fill with copies of the sign bit
+    else if (type == 2) {
         bool negative = (value >> 31) != 0;
 
         if (amount < 32) {
+            // C = last bit pushed out on the right
             C = (value >> (amount - 1)) & 1;
             result = value >> amount;
 
+            // if the number was negative, fill the top with 1s
             if (negative)
                 result |= 0xffffffffu << (32 - amount);
         } else {
+            // 32 or more: every bit becomes the sign bit
             C = negative;
             result = 0;
 
@@ -252,16 +266,20 @@ uint32_t shift_value(uint32_t value, unsigned type, unsigned amount)
         }
     }
 
-    else if (type == 3) { 
+    // ROR: rotate right, bits that fall off come back in on the left
+    else if (type == 3) {
+        // rotating by 32 gets back to the start, so only the remainder matters
         unsigned rotation = amount % 32;
 
         if (rotation != 0)
             result = (value >> rotation) |
                      (value << (32 - rotation));
 
+        // C = top bit of the result
         C = result >> 31;
     }
 
+    // set N and Z from the result
     set_nz(result);
     return result;
 }
