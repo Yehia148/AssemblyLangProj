@@ -424,6 +424,9 @@ uint16_t fetch_halfword(uint32_t addr) {
     if (!mem_ptr(addr) || !mem_ptr(addr + 1u)) fault_at("BUS", addr);
     return uint16_t(read_mem(addr, 2));
 }
+
+bool execute_b(uint16_t hw, uint16_t hw2, bool wide,
+               uint32_t pc, uint32_t& next)
  // ---- BL: the only 32-bit instruction (call a function) ----
     if (wide) {
         // first half must start with 11110
