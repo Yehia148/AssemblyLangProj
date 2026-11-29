@@ -322,7 +322,65 @@ void svc(int n)
         break;
     }
     case 0x15: r[0] = get_int(); break;
-    default: fault("UNDEFINED");
+   
+    case 0x30: { uint64_t total = instret + 1; //this is for instret, retired instructions
+        r[0] = uint32_t(total); //stores lower half of the total
+         r[1] = uint32_t(total >> 32); break; //upper half
+        }
+case 0x40: { //this is for DUMP_REGS
+    for (int i = 0; i < 13; ++i)
+        fprintf(stderr, "r%d=%08x ", i, unsigned(r[i]));
+    fprintf(stderr, "sp=%08x lr=%08x pc=%08x NZCV=%d%d%d%d\n", unsigned(r[13]), unsigned(r[14]), unsigned(r[15]), N, Z, C, V);
+    break; //prints SP, LR, PC and the flag, stderr because it is debugging info, unsigned because the fprintf expects it
+}
+case 0x22: { //this is for READ, reads from user and stores in RAM
+    if (r[0] != 0) {//r0 is file descriptor, only accepts 0, which is stdin
+        r[0] = 0xfffffff7u; //twos comp representation of -9, meaning invalid descriptor
+        break;
+    }
+    uint32_t addr = r[1]; //extracts destination address 
+    uint32_t count = r[2]; //extracts number of bytes
+    vector<uint8_t> bytes; //temporary vector that stores bytes before putting in RAM
+
+    for (uint32_t i = 0; i < count; ++i) {
+        int c = get_byte(); //read one byte at a time till we reached the desired count
+        if (c == EOF) break;
+        uint64_t a = uint64_t(addr) + i;  //64 bits to prevent any overflow
+
+        if (a < RAM_BASE || a >= uint64_t(RAM_BASE) + RAM_SIZE) //if the size doesnt fit in RAM or address DNE, throw fault
+            fault("BUS");
+        bytes.push_back(uint8_t(c)); //adds the read byte into the vector
+    }
+
+    for (size_t i = 0; i < bytes.size(); ++i)
+        ram[addr - RAM_BASE + i] = bytes[i]; //copies the bytes into RAMS
+    r[0] = uint32_t(bytes.size()); //returns number of bytes read
+    break;
+}
+case 0x23: {
+    uint32_t fd = r[0]; //only accepts file descriptors stdout and stderr
+    if (fd != 1 && fd != 2) {
+        r[0] = 0xfffffff7u; //sign of error, invalid descriptor
+        break;
+    }
+    uint32_t addr = r[1]; //extracts starting memory address
+    uint32_t count = r[2]; //extracts number of bytes to output
+
+    if (count == 0) { //if the count is zero, just return zero, dont access memory
+        r[0] = 0;
+        break;
+    }
+    uint64_t end = uint64_t(addr) + count; //extracting ending memory address
+
+    bool in_rom = addr - ROM_BASE < ROM_SIZE && end <= uint64_t(ROM_BASE) + ROM_SIZE; //checks if address is in ROM or RAM
+    bool in_ram = addr - RAM_BASE < RAM_SIZE && end <= uint64_t(RAM_BASE) + RAM_SIZE;
+    if (!in_rom && !in_ram) //if its in neither, throw a  fault
+        fault("BUS");
+    FILE* stream = fd == 1 ? stdout : stderr; //if the file descriptor is 1, output to stdout, if 2 then stderr
+    r[0] = uint32_t(fwrite(mem_ptr(addr), 1, count, stream)); //pointer to memory, size of each element in bytes, #of elements, destination
+    break; //fwrite returns number of elements successfully written into r0
+}
+ default: fault("UNDEFINED");
     }
 }
 
