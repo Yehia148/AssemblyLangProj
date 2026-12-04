@@ -465,7 +465,7 @@ uint16_t fetch_halfword(uint32_t addr) {
 }
 
 bool execute_b(uint16_t hw, uint16_t hw2, bool wide,
-               uint32_t pc, uint32_t& next)
+               uint32_t pc, uint32_t& next){
  // ---- BL: the only 32-bit instruction (call a function) ----
     if (wide) {
         // first half must start with 11110
