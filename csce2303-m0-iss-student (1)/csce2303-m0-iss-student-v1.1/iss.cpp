@@ -33,6 +33,7 @@ uint32_t seed = 2463534242u;
 string cpu = "m0";
 FILE* trace_file = nullptr;
 int exit_status = -1;
+bool trace_enabled = true; //determines whether instructions should currently be recorded in that file.
 
 struct TextRange {
     uint32_t start, end;
@@ -140,12 +141,12 @@ void load_dump(const char* path)
             ++addr; i += 2;
         }
         if (in_text && addr > start) {
-            if (!text_ranges.empty() && text_ranges.back().end == start)
-                text_ranges.back().end = uint32_t(addr);
+            if (!text_ranges.empty() && text_ranges.back().end == start) //checks whether the previous range ends exactly where the new range begins.
+                text_ranges.back().end = uint32_t(addr); //extends the previous range to include the newly loaded bytes.
             else text_ranges.push_back({uint32_t(start), uint32_t(addr)});
         }
     }
-    if (in.bad()) load_error();
+    if (in.bad()) load_error(); //any errors while reading the dump
 }
 
 void reset()
@@ -154,13 +155,14 @@ void reset()
     N = Z = C = V = 0;
     instret = 0;
     exit_status = -1;
+    trace_enabled = true;
     writes.clear();
-    r[13] = read_mem(0, 4) & ~3u;
+    r[13] = read_mem(0, 4) & ~3u; //intiializes sp
     uint32_t pc = read_mem(4, 4);
     r[15] = pc;
-    if (!(pc & 1)) fault("INVSTATE");
-    r[15] = pc & ~1u;
-    r[14] = 0xFFFFFFFFu;
+    if (!(pc & 1)) fault("INVSTATE"); //extracts LSB of PC
+    r[15] = pc & ~1u; //clears thumb indicator bit, ensures PC is halfword aligned
+    r[14] = 0xFFFFFFFFu; //intializes the Link Register
 }
 
 void set_nz(uint32_t x) { N = x >> 31; Z = (x == 0); } 
@@ -380,13 +382,50 @@ case 0x23: {
     r[0] = uint32_t(fwrite(mem_ptr(addr), 1, count, stream)); //pointer to memory, size of each element in bytes, #of elements, destination
     break; //fwrite returns number of elements successfully written into r0
 }
+case 0x32: { // RAND, as mentioned in the handout
+    seed ^= seed << 13;
+    seed ^= seed >> 17;
+    seed ^= seed << 5;
+    r[0] = seed;
+    break;
+}
+case 0x42: { // TRACE_ON
+    trace_enabled = true;
+    break;
+}
+case 0x43: { // TRACE_OFF
+    trace_enabled = false;
+    break;
+}
+case 0x41: { // DUMP_MEM writes address-prefixed rows of hexadecimal bytes to stderr,
+    uint32_t addr = r[0]; //arguments are passed through these specific registers, starting mem address
+    uint32_t count = r[1]; //number of bytes to display
+    if (count == 0) break;
+    uint64_t end = uint64_t(addr) + count; //the addition of addr and count may exceed 32 bits, which is why we use 64. cast the address first to avoid overflow in the result
+    bool in_rom = addr - ROM_BASE < ROM_SIZE &&end <= uint64_t(ROM_BASE) + ROM_SIZE; //check if the address plus its count size are in memory
+    bool in_ram = addr - RAM_BASE < RAM_SIZE && end <= uint64_t(RAM_BASE) + RAM_SIZE;
+ if (!in_rom && !in_ram)
+        fault("BUS");
+   for (uint32_t i = 0; i < count; ++i) {
+
+        if (i % 16 == 0) //start new row every 16 bytes for readability
+            fprintf(stderr, "%08x:", unsigned(addr + i));
+
+        fprintf(stderr, " %02x", unsigned(read_mem(addr + i, 1))); //Reads one byte from memory and prints it as two hexadecimal digits.
+
+        if (i % 16 == 15 || i + 1 == count)  //Prints a newline when either: We reach the end of a 16-byte row or We reach the final requested byte.
+            fprintf(stderr, "\n");
+    }
+
+    break;
+}
  default: fault("UNDEFINED");
     }
 }
 
 void write_trace(uint32_t pc, uint16_t hw, uint16_t hw2, bool wide, const uint32_t before[16])
 {
-    if (!trace_file) return;
+   if (!trace_file || !trace_enabled) return;
     fprintf(trace_file, "%08x %04x", unsigned(pc), unsigned(hw));
     if (wide) fprintf(trace_file, "%04x", unsigned(hw2));
     for (int i = 0; i < 15; ++i) {
