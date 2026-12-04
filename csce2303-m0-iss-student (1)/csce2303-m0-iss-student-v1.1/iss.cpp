@@ -184,68 +184,82 @@ uint32_t subtract(uint32_t a, uint32_t b)
 bool condition_passed(unsigned condition)
 {
     switch (condition) {
-        case 0:  return Z == 1;
-        case 1:  return Z == 0;
-        case 2:  return C == 1;
-        case 3:  return C == 0;
-        case 4:  return N == 1;
-        case 5:  return N == 0;
-        case 6:  return V == 1;
-        case 7:  return V == 0;
-        case 8:  return C == 1 && Z == 0;
-        case 9:  return C == 0 || Z == 1;
-        case 10: return N == V;
-        case 11: return N != V;
-        case 12: return Z == 0 && N == V;
-        case 13: return Z == 1 || N != V;
+        case 0:  return Z == 1;               // eq
+        case 1:  return Z == 0;               // ne
+        case 2:  return C == 1;               // cs / hs
+        case 3:  return C == 0;               // cc / lo
+        case 4:  return N == 1;               // mi
+        case 5:  return N == 0;               // pl
+        case 6:  return V == 1;               // vs
+        case 7:  return V == 0;               // vc
+        case 8:  return C == 1 && Z == 0;     // hi
+        case 9:  return C == 0 || Z == 1;     // ls
+        case 10: return N == V;               // ge
+        case 11: return N != V;               // lt
+        case 12: return Z == 0 && N == V;     // gt
+        case 13: return Z == 1 || N != V;     // le
         default:
             fault("UNDEFINED");
             return false;
-    } 
+    }
 }
+// Shifts a value and sets the flags.
+// type: 0 = LSL, 1 = LSR, 2 = ASR, 3 = ROR
+// amount: how many places to shift
 uint32_t shift_value(uint32_t value, unsigned type, unsigned amount)
 {
     uint32_t result = value;
 
+    // Shift by 0: nothing changes and C stays the same
     if (amount == 0) {
         set_nz(result);
         return result;
     }
 
-    if (type == 0) { 
+    // LSL: shift left, fill with 0s
+    if (type == 0) {
         if (amount < 32) {
+            // C = last bit pushed out on the left
             C = (value >> (32 - amount)) & 1;
             result = value << amount;
         } else {
+            // 32 or more: everything is shifted out
             C = 0;
             if (amount == 32)
-                C = value & 1;
+                C = value & 1;      // at exactly 32, bit 0 is the last one out
             result = 0;
         }
     }
 
-    else if (type == 1) { 
+    // LSR: shift right, fill with 0s
+    else if (type == 1) {
         if (amount < 32) {
+            // C = last bit pushed out on the right
             C = (value >> (amount - 1)) & 1;
             result = value >> amount;
         } else {
+            // 32 or more: everything is shifted out
             C = 0;
             if (amount == 32)
-                C = value >> 31;
+                C = value >> 31;    // at exactly 32, bit 31 is the last one out
             result = 0;
         }
     }
 
-    else if (type == 2) { 
+    // ASR: shift right, fill with copies of the sign bit
+    else if (type == 2) {
         bool negative = (value >> 31) != 0;
 
         if (amount < 32) {
+            // C = last bit pushed out on the right
             C = (value >> (amount - 1)) & 1;
             result = value >> amount;
 
+            // if the number was negative, fill the top with 1s
             if (negative)
                 result |= 0xffffffffu << (32 - amount);
         } else {
+            // 32 or more: every bit becomes the sign bit
             C = negative;
             result = 0;
 
@@ -254,16 +268,20 @@ uint32_t shift_value(uint32_t value, unsigned type, unsigned amount)
         }
     }
 
-    else if (type == 3) { 
+    // ROR: rotate right, bits that fall off come back in on the left
+    else if (type == 3) {
+        // rotating by 32 gets back to the start, so only the remainder matters
         unsigned rotation = amount % 32;
 
         if (rotation != 0)
             result = (value >> rotation) |
                      (value << (32 - rotation));
 
+        // C = top bit of the result
         C = result >> 31;
     }
 
+    // set N and Z from the result
     set_nz(result);
     return result;
 }
@@ -445,22 +463,29 @@ uint16_t fetch_halfword(uint32_t addr) {
     if (!mem_ptr(addr) || !mem_ptr(addr + 1u)) fault_at("BUS", addr);
     return uint16_t(read_mem(addr, 2));
 }
+
 bool execute_b(uint16_t hw, uint16_t hw2, bool wide,
                uint32_t pc, uint32_t& next)
-{
+ // ---- BL: the only 32-bit instruction (call a function) ----
     if (wide) {
+        // first half must start with 11110
         if ((hw & 0xf800) != 0xf000)
             return false;
 
+        // second half must have bits 15, 14 and 12 set
         if ((hw2 & 0xd000) != 0xd000)
             return false;
 
+        // take out the sign bit and the two scrambled bits J1, J2
         unsigned sign = (hw >> 10) & 1;
         unsigned j1 = (hw2 >> 13) & 1;
         unsigned j2 = (hw2 >> 11) & 1;
+
+        // unscramble them: I = NOT(J XOR sign)
         unsigned i1 = 1 ^ (j1 ^ sign);
         unsigned i2 = 1 ^ (j2 ^ sign);
 
+        // glue all the pieces of the offset back together
         uint32_t bits = (sign << 24) |
                         (i1 << 23) |
                         (i2 << 22) |
@@ -469,22 +494,29 @@ bool execute_b(uint16_t hw, uint16_t hw2, bool wide,
 
         int32_t offset = int32_t(bits);
 
+        // if the sign bit is set, the offset is negative (jump backward)
         if (sign == 1)
             offset -= 0x02000000;
 
+        // save the return address (next instruction, bit 0 set) in lr
         r[14] = (pc + 4u) | 1u;
+
+        // jump: pc reads as current address + 4
         next = pc + 4u + uint32_t(offset);
 
         return true;
     }
 
+    // ---- LSLS / LSRS / ASRS by a fixed number ----
+    // pattern 000xx, but not 00011 (that is ADD/SUB below)
     if ((hw & 0xe000) == 0x0000 &&
         (hw & 0x1800) != 0x1800) {
-        unsigned type = (hw >> 11) & 3;
+        unsigned type = (hw >> 11) & 3;         // 0 LSL, 1 LSR, 2 ASR
         unsigned amount = (hw >> 6) & 31;
         unsigned source = (hw >> 3) & 7;
         unsigned destination = hw & 7;
 
+        // for LSR and ASR, an amount of 0 means 32
         if (type != 0 && amount == 0)
             amount = 32;
 
@@ -493,6 +525,7 @@ bool execute_b(uint16_t hw, uint16_t hw2, bool wide,
         return true;
     }
 
+    // ---- ADDS / SUBS with three registers or a 3-bit number ----
     if ((hw & 0xf800) == 0x1800) {
         unsigned destination = hw & 7;
         unsigned source = (hw >> 3) & 7;
@@ -500,11 +533,13 @@ bool execute_b(uint16_t hw, uint16_t hw2, bool wide,
 
         uint32_t value;
 
+        // bit 10 says whether the operand is a number or a register
         if (hw & 0x0400)
             value = operand;
         else
             value = r[operand];
 
+        // bit 9 says subtract or add
         if (hw & 0x0200)
             r[destination] = subtract(r[source], value);
         else
@@ -513,29 +548,32 @@ bool execute_b(uint16_t hw, uint16_t hw2, bool wide,
         return true;
     }
 
+    // ---- MOVS / CMP / ADDS / SUBS with an 8-bit number ----
     if ((hw & 0xe000) == 0x2000) {
         unsigned operation = (hw >> 11) & 3;
         unsigned destination = (hw >> 8) & 7;
         uint32_t value = hw & 0xff;
 
-        if (operation == 0) {
+        if (operation == 0) {                   // MOVS: sets N and Z only
             r[destination] = value;
             set_nz(value);
         }
-        else if (operation == 1) {
+        else if (operation == 1) {              // CMP: flags only, no result
             subtract(r[destination], value);
         }
-        else if (operation == 2) {
+        else if (operation == 2) {              // ADDS
             r[destination] =
                 add_with_carry(r[destination], value, 0);
         }
-        else {
+        else {                                  // SUBS
             r[destination] = subtract(r[destination], value);
         }
 
         return true;
     }
 
+    // ---- the 16 operations between two low registers ----
+    // the destination is also the first operand: op r0, r1 means r0 = r0 op r1
     if ((hw & 0xfc00) == 0x4000) {
         unsigned operation = (hw >> 6) & 15;
         unsigned source = (hw >> 3) & 7;
@@ -544,57 +582,57 @@ bool execute_b(uint16_t hw, uint16_t hw2, bool wide,
         uint32_t a = r[destination];
         uint32_t b = r[source];
 
-        if (operation == 0) {
+        if (operation == 0) {                   // ANDS
             r[destination] = a & b;
             set_nz(r[destination]);
         }
-        else if (operation == 1) {
+        else if (operation == 1) {              // EORS (XOR)
             r[destination] = a ^ b;
             set_nz(r[destination]);
         }
-        else if (operation == 2) {
+        else if (operation == 2) {              // LSLS by register (bottom byte only)
             r[destination] = shift_value(a, 0, b & 0xff);
         }
-        else if (operation == 3) {
+        else if (operation == 3) {              // LSRS by register
             r[destination] = shift_value(a, 1, b & 0xff);
         }
-        else if (operation == 4) {
+        else if (operation == 4) {              // ASRS by register
             r[destination] = shift_value(a, 2, b & 0xff);
         }
-        else if (operation == 5) {
+        else if (operation == 5) {              // ADCS: add with carry
             r[destination] = add_with_carry(a, b, C);
         }
-        else if (operation == 6) {
+        else if (operation == 6) {              // SBCS: subtract with borrow
             r[destination] = add_with_carry(a, ~b, C);
         }
-        else if (operation == 7) {
+        else if (operation == 7) {              // RORS by register
             r[destination] = shift_value(a, 3, b & 0xff);
         }
-        else if (operation == 8) {
+        else if (operation == 8) {              // TST: AND, flags only
             set_nz(a & b);
         }
-        else if (operation == 9) {
+        else if (operation == 9) {              // NEGS: 0 - b
             r[destination] = subtract(0, b);
         }
-        else if (operation == 10) {
+        else if (operation == 10) {             // CMP: subtract, flags only
             subtract(a, b);
         }
-        else if (operation == 11) {
+        else if (operation == 11) {             // CMN: add, flags only
             add_with_carry(a, b, 0);
         }
-        else if (operation == 12) {
+        else if (operation == 12) {             // ORRS
             r[destination] = a | b;
             set_nz(r[destination]);
         }
-        else if (operation == 13) {
+        else if (operation == 13) {             // MULS: keep the low 32 bits
             r[destination] = uint32_t(uint64_t(a) * b);
             set_nz(r[destination]);
         }
-        else if (operation == 14) {
+        else if (operation == 14) {             // BICS: clear the bits set in b
             r[destination] = a & ~b;
             set_nz(r[destination]);
         }
-        else {
+        else {                                  // MVNS: flip all bits
             r[destination] = ~b;
             set_nz(r[destination]);
         }
@@ -602,6 +640,8 @@ bool execute_b(uint16_t hw, uint16_t hw2, bool wide,
         return true;
     }
 
+    // ---- ADD / CMP / MOV with high registers, and BX / BLX ----
+    // these can reach r8 to r15; only CMP changes the flags
     if ((hw & 0xfc00) == 0x4400) {
         unsigned operation = (hw >> 8) & 3;
         unsigned source = (hw >> 3) & 15;
@@ -610,28 +650,31 @@ bool execute_b(uint16_t hw, uint16_t hw2, bool wide,
         uint32_t a = r[destination];
         uint32_t b = r[source];
 
+        // reading pc gives the current address + 4
         if (destination == 15)
             a = pc + 4u;
 
         if (source == 15)
             b = pc + 4u;
 
-        if (operation == 3) {
+        if (operation == 3) {                   // BX / BLX
             if ((hw & 7) != 0)
                 fault("UNDEFINED");
 
+            // the target must be a Thumb address (bit 0 set)
             if ((b & 1) == 0)
                 fault("INVSTATE");
 
+            // BLX also saves the return address in lr
             if (hw & 0x0080)
                 r[14] = (pc + 2u) | 1u;
 
             next = b & ~1u;
         }
-        else if (operation == 1) {
+        else if (operation == 1) {              // CMP: flags only
             subtract(a, b);
         }
-        else {
+        else {                                  // ADD or MOV, no flags
             uint32_t result;
 
             if (operation == 0)
@@ -639,9 +682,9 @@ bool execute_b(uint16_t hw, uint16_t hw2, bool wide,
             else
                 result = b;
 
-            if (destination == 15)
+            if (destination == 15)              // writing pc is a jump (bit 0 ignored)
                 next = result & ~1u;
-            else if (destination == 13)
+            else if (destination == 13)         // sp must stay a multiple of 4
                 r[13] = result & ~3u;
             else
                 r[destination] = result;
@@ -650,21 +693,24 @@ bool execute_b(uint16_t hw, uint16_t hw2, bool wide,
         return true;
     }
 
+    // ---- ADR and ADD rd, sp, #number ----
+    // rd = (pc or sp) + number * 4, no flags
     if ((hw & 0xf000) == 0xa000) {
         unsigned destination = (hw >> 8) & 7;
         uint32_t offset = (hw & 0xff) * 4u;
         uint32_t base;
 
         if (hw & 0x0800)
-            base = r[13];
+            base = r[13];                       // ADD rd, sp, #number
         else
-            base = (pc + 4u) & ~3u;
+            base = (pc + 4u) & ~3u;             // ADR: pc + 4 rounded down to 4
 
         r[destination] = base + offset;
 
         return true;
     }
 
+    // ---- ADD sp / SUB sp by a number ----
     if ((hw & 0xff00) == 0xb000) {
         uint32_t offset = (hw & 0x7f) * 4u;
 
@@ -673,7 +719,7 @@ bool execute_b(uint16_t hw, uint16_t hw2, bool wide,
         else
             r[13] += offset;
 
-        r[13] &= ~3u;
+        r[13] &= ~3u;                           // sp must stay a multiple of 4
 
         return true;
     }
