@@ -27,6 +27,11 @@ uint32_t r[16];
 int  N, Z, C, V;
 uint64_t instret;
 
+// Cycle counting extension (section 8): course cycle model.
+uint64_t cycles;            // cycles so far
+unsigned data_accesses;     // data memory accesses by the current instruction
+bool branch_taken;          // the current instruction changed the flow
+
 
 uint64_t max_instr = MAX_INSTR;
 uint32_t seed = 2463534242u;
@@ -154,6 +159,7 @@ void reset()
     fill(r, r + 16, 0u);
     N = Z = C = V = 0;
     instret = 0;
+    cycles = 0;
     exit_status = -1;
     trace_enabled = true;
     writes.clear();
@@ -400,6 +406,12 @@ case 0x23: {
     r[0] = uint32_t(fwrite(mem_ptr(addr), 1, count, stream)); //pointer to memory, size of each element in bytes, #of elements, destination
     break; //fwrite returns number of elements successfully written into r0
 }
+case 0x31: { // CYCLES, counting this SVC (1 cycle)
+    uint64_t total = cycles + 1;
+    r[0] = uint32_t(total);             // lower half
+    r[1] = uint32_t(total >> 32);       // upper half
+    break;
+}
 case 0x32: { // RAND, as mentioned in the handout
     seed ^= seed << 13;
     seed ^= seed >> 17;
@@ -502,6 +514,7 @@ bool execute_b(uint16_t hw, uint16_t hw2, bool wide, uint32_t pc, uint32_t& next
 
         // jump: pc reads as current address + 4
         next = pc + 4u + uint32_t(offset);
+        branch_taken = true;
 
         return true;
     }
@@ -669,6 +682,7 @@ bool execute_b(uint16_t hw, uint16_t hw2, bool wide, uint32_t pc, uint32_t& next
                 r[14] = (pc + 2u) | 1u;
 
             next = b & ~1u;
+            branch_taken = true;
         }
         else if (operation == 1) {              // CMP: flags only
             subtract(a, b);
@@ -681,8 +695,10 @@ bool execute_b(uint16_t hw, uint16_t hw2, bool wide, uint32_t pc, uint32_t& next
             else
                 result = b;
 
-            if (destination == 15)              // writing pc is a jump (bit 0 ignored)
+            if (destination == 15) {            // writing pc is a jump (bit 0 ignored)
                 next = result & ~1u;
+                branch_taken = true;
+            }
             else if (destination == 13)         // sp must stay a multiple of 4
                 r[13] = result & ~3u;
             else
@@ -768,8 +784,10 @@ bool execute_b(uint16_t hw, uint16_t hw2, bool wide, uint32_t pc, uint32_t& next
         if (offset >= 128)
             offset -= 256;
 
-        if (condition_passed(condition))
+        if (condition_passed(condition)) {
             next = pc + 4u + uint32_t(offset * 2);
+            branch_taken = true;
+        }
 
         return true;
     }
@@ -838,6 +856,7 @@ bool execute_a(uint16_t hw, bool wide, uint32_t pc, uint32_t& next) {
         for (unsigned i = 0; i < 16; ++i)
             if (m.list & (1u << i)) ++count;
 
+        data_accesses += count;         // one per register transferred
         const uint32_t base = r[m.rn];
         uint32_t addr = m.mode == MemMode::Push ? base - 4u * count : base;
         const uint32_t start = addr;
@@ -851,6 +870,7 @@ bool execute_a(uint16_t hw, bool wide, uint32_t pc, uint32_t& next) {
                 if (i == 15) {
                     if (!(value & 1u)) fault("INVSTATE");
                     next = value & ~1u;
+                    branch_taken = true;
                 } else r[i] = value;
 
             } else write_mem(addr, r[i], 4);
@@ -865,6 +885,7 @@ bool execute_a(uint16_t hw, bool wide, uint32_t pc, uint32_t& next) {
         return true;
     }
 
+    data_accesses += 1;                 // a single load or store
     uint32_t addr = m.mode == MemMode::Literal ? ((pc + 4u) & ~3u) : r[m.rn];
     addr += m.mode == MemMode::Register ? r[m.rm] : m.offset;
 
@@ -1064,6 +1085,7 @@ void execute_instruction(uint16_t hw, uint16_t hw2, bool wide,
         int32_t off = hw & 0x7ff;
         if (off & 0x400) off -= 0x800;
         next = pc + 4 + off * 2;
+        branch_taken = true;
 
     } else if ((hw & 0xff00) == 0xdf00) {
         svc(hw & 0xff);
@@ -1073,6 +1095,18 @@ void execute_instruction(uint16_t hw, uint16_t hw2, bool wide,
     } else {
         fault("UNDEFINED");
     }
+}
+
+// Course cycle model: 1 per instruction, +1 per data access, +2 (M0) or
+// +1 (M0+) for a taken branch, and +1 more for BL. A faulting instruction
+// never gets here, so it adds nothing.
+void add_cycles(bool is_bl)
+{
+    cycles += 1 + data_accesses;
+    if (branch_taken)
+        cycles += (cpu == "m0plus") ? 1 : 2;
+    if (is_bl)
+        cycles += 1;
 }
 
 void step()
@@ -1085,9 +1119,12 @@ void step()
     uint32_t before[16];
     if (trace_file) copy(r, r + 16, before);
     writes.clear();
+    data_accesses = 0;
+    branch_taken = false;
     execute_instruction(hw, hw2, wide, pc, next);
     r[13] &= ~3u;
     ++instret;
+    add_cycles(wide);
     write_trace(pc, hw, hw2, wide, before);
     r[15] = next;
     if (exit_status >= 0) exit(exit_status); // EXIT retires and is traced
