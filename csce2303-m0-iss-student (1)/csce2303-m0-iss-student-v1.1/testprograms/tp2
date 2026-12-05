@@ -2,7 +2,7 @@
 @ Test b2_shifts_logic
 @ I wrote this test to check shifts, logic operations, and the extend and
 @ reverse instructions. For shifts I focused on the amounts the manual
-@ has special rules for: 0, 32, above 32, and amounts where only the
+@ has special rules for: 0, 31, 32, above 32, and amounts where only the
 @ bottom byte counts. For logic, extend and reverse I preset the flags
 @ first so I can see that they leave the right flags unchanged.
 @
@@ -40,6 +40,13 @@ _start:
         lsls    r0, r2
         bl      show            @ 0x00000002 0010
 
+@ LSL by 31: only bit 0 survives, moved to the top; C = bit 1
+        mov     r0, r3
+        movs    r2, #31
+        bl      c0
+        lsls    r0, r2
+        bl      show            @ 0x80000000 1000
+
 @ LSL by 32: result 0, C = bit 0
         mov     r0, r3
         movs    r2, #32
@@ -61,6 +68,13 @@ _start:
         lsls    r0, r2
         bl      show            @ 0x80000001 1000
 
+@ LSR by 31: only bit 31 survives, moved to the bottom; C = bit 30
+        mov     r0, r3
+        movs    r2, #31
+        bl      c0
+        lsrs    r0, r2
+        bl      show            @ 0x00000001 0000
+
 @ LSR by 32: result 0, C = bit 31
         mov     r0, r3
         movs    r2, #32
@@ -75,12 +89,26 @@ _start:
         lsrs    r0, r2
         bl      show            @ 0x00000000 0100
 
+@ ASR by 31: every bit becomes a copy of the sign bit; C = bit 30
+        mov     r0, r3
+        movs    r2, #31
+        bl      c0
+        asrs    r0, r2
+        bl      show            @ 0xFFFFFFFF 1000
+
 @ ASR by 40: every bit becomes a copy of the sign bit
         mov     r0, r3
         movs    r2, #40
         bl      c0
         asrs    r0, r2
         bl      show            @ 0xFFFFFFFF 1010
+
+@ ROR by 31: the same as rotating left by 1; C = the new bit 31
+        mov     r0, r3
+        movs    r2, #31
+        bl      c0
+        rors    r0, r2
+        bl      show            @ 0x00000003 0000
 
 @ ROR by 32: the value comes back the same, but C = bit 31
         mov     r0, r3
