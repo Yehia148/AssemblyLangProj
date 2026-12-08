@@ -47,7 +47,7 @@ struct MemWrite {
     uint32_t address, value;
     int size;
 };
-bool compare_writes(const MemWrite& a, const MemWrite& b)
+bool compare_writes(const MemWrite& a, const MemWrite& b) //used in the stable sort of write trace
 {
     return a.address < b.address;
 }
@@ -60,10 +60,10 @@ void fault_at(const char* kind, uint32_t pc)
     exit(255);
 }
 
-void fault(const char* kind)
+void fault(const char* kind) 
 {
     fault_at(kind, r[15]);
-}
+} //Instead of passing the PC manually every time a fault occurs, it automatically obtains the current PC from r[15].
 
 uint8_t *mem_ptr(uint32_t addr)
 {
@@ -91,9 +91,9 @@ void write_mem(uint32_t addr, uint32_t v, int size)
         ram[addr - RAM_BASE + i] = (uint8_t)(v >> (8 * i));
 
     // Member C: retain each instruction's RAM writes for the trace.
-    if (trace_file) {
+    if (trace_file) {//0x000000FF for 1 byte, 0x0000FFFF for 2 bytes
         uint32_t mask = size == 4 ? 0xffffffffu : (1u << (8 * size)) - 1u;
-        writes.push_back({addr, v & mask, size});
+        writes.push_back({addr, v & mask, size}); //captures the writes in a vector
     }
 }
 
@@ -101,9 +101,9 @@ void write_mem(uint32_t addr, uint32_t v, int size)
 void load_error() {
     fprintf(stderr, "load error\n");
     exit(253);
-}
-int hex_digit(char c) {
-    if (c >= '0' && c <= '9') return c-'0';
+} //handles errors that occur while loading the executable dump
+int hex_digit(char c) { //hex to digit conversion for numbers, uppercase and lowercase
+    if (c >= '0' && c <= '9') return c-'0'; // 0 is 48
     if (c >= 'a' && c <= 'f') return c-'a'+10;
     if (c >= 'A' && c <= 'F') return c-'A'+ 10;
     return -1;
@@ -118,34 +118,34 @@ void load_dump(const char* path)
     string line;
     bool in_text = false;
     while (getline(in, line)) {
-        if (line.find("Hex dump of section") != string::npos) {
+        if (line.find("Hex dump of section") != string::npos) { //skip the titles
             in_text = line.find("'.text'") != string::npos;
             continue;
         }
-        auto first = line.find_first_not_of(" \t\r");
-        if (first == string::npos || line.compare(first, 2, "0x") != 0) continue;
-        auto addr_end = line.find_first_of(" \t", first);
-        if (addr_end == string::npos || addr_end == first + 2) load_error();
+        auto first = line.find_first_not_of(" \t\r"); //finds first non-whitespace character
+        if (first == string::npos || line.compare(first, 2, "0x") != 0) continue; //line is empty or contains whitespace, or the first two characters after first dont start with 0x
+        auto addr_end = line.find_first_of(" \t", first); //finds the end of the address, first whitspace after first
+        if (addr_end == string::npos || addr_end == first + 2) load_error(); //if end isnt found or ends abruptly
         uint64_t addr = 0;
         for (auto i = first + 2; i < addr_end; ++i) {
-            int d = hex_digit(line[i]);
-            if (d < 0 || addr > 0x0fffffffu) load_error();
+            int d = hex_digit(line[i]); //converts the address to digits
+            if (d < 0 || addr > 0x0fffffffu) load_error(); //not valid hex digit or cannot shift the address anymore
             addr = addr * 16 + unsigned(d);
-        }
+        } //multiplying by 16 shifts the existing hexadecimal digits one position to the left, hex base 16
         const uint64_t start = addr;
 
-        string field = line.substr(addr_end + 1, 35);
+        string field = line.substr(addr_end + 1, 35); //grabs remainder of the field after the address
         for (size_t i = 0; i < field.size();) {
-            if (field[i] == ' ' || field[i] == '\t' || field[i] == '\r') { ++i; continue; }
-            int hi = hex_digit(field[i]);
-            int lo = i + 1 < field.size() ? hex_digit(field[i + 1]) : -1;
-            if (hi < 0 || lo < 0 || addr > 0xffffffffull) load_error();
+            if (field[i] == ' ' || field[i] == '\t' || field[i] == '\r') { ++i; continue; } //no need for whitespace
+            int hi = hex_digit(field[i]); //obtains first half of the byte and converts it to digit
+            int lo = i + 1 < field.size() ? hex_digit(field[i + 1]) : -1;//obtains byte lower half
+            if (hi < 0 || lo < 0 || addr > 0xffffffffull) load_error(); //prevents from writing improper bytes or to an inaccessible address above the max
             auto p = mem_ptr(uint32_t(addr));
             if (!p) load_error();
-            *p = uint8_t(hi * 16 + lo);
-            ++addr; i += 2;
+            *p = uint8_t(hi * 16 + lo); //sets up the byte
+            ++addr; i += 2; //next byte, next address
         }
-        if (in_text && addr > start) {
+        if (in_text && addr > start) { //store in text range if we are in the .text region. addr greater than byte ensures that atleast 1 byte was successfully loaded
             if (!text_ranges.empty() && text_ranges.back().end == start) //checks whether the previous range ends exactly where the new range begins.
                 text_ranges.back().end = uint32_t(addr); //extends the previous range to include the newly loaded bytes.
             else text_ranges.push_back({uint32_t(start), uint32_t(addr)});
@@ -291,33 +291,33 @@ uint32_t shift_value(uint32_t value, unsigned type, unsigned amount)
     set_nz(result);
     return result;
 }
-deque<int> pending_input;
+deque<int> pending_input;  //deque is more efficient than vectors at pushing and popping to the front
 int get_byte() {
-    if (pending_input.empty()) return getchar();
+    if (pending_input.empty()) return getchar(); //reads the next character from standard input (stdin), from stdio lib
     int c = pending_input.front();
     pending_input.pop_front();
     return c;
 }
-void unread_byte(int c) { if (c != EOF) pending_input.push_front(c); }
-bool ascii_space(int c) { return c == ' ' || (c >= 9 && c <= 13); }
-bool digit(int c) { return c >= '0' && c <= '9'; }
+void unread_byte(int c) { if (c != EOF) pending_input.push_front(c); }//return it back if its not what we request/look for
+bool ascii_space(int c) { return c == ' ' || (c >= 9 && c <= 13); } //space or not
+bool digit(int c) { return c >= '0' && c <= '9'; } //is the char a digit or not
 uint32_t get_int() {
     int c;
-    do { c = get_byte(); } while (ascii_space(c));
+    do { c = get_byte(); } while (ascii_space(c)); //make sure c isnt a whitespace
     int sign = 0;
-    if (c == '+' || c == '-') { sign = c; c = get_byte(); }
+    if (c == '+' || c == '-') { sign = c; c = get_byte(); } //store a sign if it is present
     if (!digit(c)) {
-        unread_byte(c);
+        unread_byte(c); //if the next number after the sign is not a number, then this isnt an integer and return everything
         if (sign) unread_byte(sign);
         return 0;
     }
     uint32_t value = 0;
     do {
-        value = value * 10u + unsigned(c - '0'); // wraps modulo 2^32
+        value = value * 10u + unsigned(c - '0'); //shift the digits base 10 and add the new number
         c = get_byte();
-    } while (digit(c));
-    unread_byte(c);
-    return sign == '-' ? 0u - value : value;
+    } while (digit(c)); //keep repeat so long as you get consecutive digits
+    unread_byte(c); //return the first non digit
+    return sign == '-' ? 0u - value : value; //if negative, subtract from 0 (2's comp representation)
 }
 
 void svc(int n)
@@ -456,24 +456,24 @@ case 0x41: { // DUMP_MEM writes address-prefixed rows of hexadecimal bytes to st
 void write_trace(uint32_t pc, uint16_t hw, uint16_t hw2, bool wide, const uint32_t before[16])
 {
    if (!trace_file || !trace_enabled) return;
-    fprintf(trace_file, "%08x %04x", unsigned(pc), unsigned(hw));
-    if (wide) fprintf(trace_file, "%04x", unsigned(hw2));
+    fprintf(trace_file, "%08x %04x", unsigned(pc), unsigned(hw)); //write the program counter with the 16 bit instruction
+    if (wide) fprintf(trace_file, "%04x", unsigned(hw2)); //if its 32 bit instruction, append
     for (int i = 0; i < 15; ++i) {
-        if (r[i] == before[i]) continue;
-        if (i < 13) fprintf(trace_file, " r%d=%08x", i, unsigned(r[i]));
+        if (r[i] == before[i]) continue; //checks to see if any registers changed, if not, move on
+        if (i < 13) fprintf(trace_file, " r%d=%08x", i, unsigned(r[i])); //writes up the regiser that changed
         else fprintf(trace_file, " %s=%08x", i == 13 ? "sp" : "lr", unsigned(r[i]));
-    }
-    stable_sort(writes.begin(), writes.end(), compare_writes);
+    } //if 13, print sp with it, if 14, print lr with it
+    stable_sort(writes.begin(), writes.end(), compare_writes); //alogrithm to sort memory "compare writes" is the function that determines the condition for sorting 
 
-    for (const auto& w : writes)
+    for (const auto& w : writes) //writes up all of the writes in the trace
         fprintf(trace_file, " [%08x]=%0*x", unsigned(w.address), w.size * 2, unsigned(w.value));
-    fprintf(trace_file, " NZCV=%d%d%d%d\n", N, Z, C, V);
+    fprintf(trace_file, " NZCV=%d%d%d%d\n", N, Z, C, V); //writes the flags
 }
 
-uint16_t fetch_halfword(uint32_t addr) {
-    if (addr & 1u) fault_at("UNALIGNED", addr);
-    if (!mem_ptr(addr) || !mem_ptr(addr + 1u)) fault_at("BUS", addr);
-    return uint16_t(read_mem(addr, 2));
+uint16_t fetch_halfword(uint32_t addr) { //used for step
+    if (addr & 1u) fault_at("UNALIGNED", addr); //first bit needs to be 0 to be aligned
+    if (!mem_ptr(addr) || !mem_ptr(addr + 1u)) fault_at("BUS", addr); //if the next byte cant be accessed, its an error
+    return uint16_t(read_mem(addr, 2)); //return the two byte halfword at the address
 }
 
 bool execute_b(uint16_t hw, uint16_t hw2, bool wide, uint32_t pc, uint32_t& next){
@@ -1071,15 +1071,15 @@ string decode_thumb(uint16_t hw, uint16_t hw2, bool wide, uint32_t pc) {
     return ".short";
 }
 
-// Shared instruction dispatch: integrate Members A, B and C.
+
 
 void execute_instruction(uint16_t hw, uint16_t hw2, bool wide,
                          uint32_t pc, uint32_t& next)
 {
-    if (execute_a(hw, wide, pc, next)) return;
+    if (execute_a(hw, wide, pc, next)) return; //only continue if the instruction cant be executed by a or b
     if (execute_b(hw, hw2, wide, pc, next)) return;
 
-    if (wide) fault("UNDEFINED");
+    if (wide) fault("UNDEFINED"); //undefined if not a or b and its 32 bit instruction
 
     else if ((hw & 0xf800) == 0xe000) {
         int32_t off = hw & 0x7ff;
